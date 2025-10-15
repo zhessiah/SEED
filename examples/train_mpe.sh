@@ -1,0 +1,1 @@
+python train.py --algo hasac --env pettingzoo_mpe --exp_name result

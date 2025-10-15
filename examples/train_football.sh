@@ -1,0 +1,1 @@
+python train.py --algo dhapo --env football --exp_name result
