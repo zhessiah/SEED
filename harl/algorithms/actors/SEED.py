@@ -44,6 +44,7 @@ class SEED(OnPolicyBase):
             old_action_log_probs_batch,
             adv_targ,
             available_actions_batch,
+            value_stds_batch,
             factor_batch,
         ) = sample
 
@@ -61,6 +62,7 @@ class SEED(OnPolicyBase):
             masks_batch,
             available_actions_batch,
             active_masks_batch,
+            value_stds_batch,
         )
 
         # actor update

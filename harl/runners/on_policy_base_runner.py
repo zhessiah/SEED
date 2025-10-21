@@ -254,7 +254,7 @@ class OnPolicyBaseRunner:
 
             self.prep_rollout()  # change to eval mode to generate initial rollout of this episode
             for step in range(self.algo_args["train"]["episode_length"]):
-                print("Now step:", step)
+                # print("Now step:", step)
                 # Sample actions from actors and values from critics
                 (
                     values, # v_t, (n_rollout_threads, n_agents, 1)
@@ -381,25 +381,8 @@ class OnPolicyBaseRunner:
         # update the agent order
         
         # agent_order = self.generate_order(step)
-        
-        
-        # TODO: consider the influence of different threads, maybe a good way is to set n_rollout_threads = 1
-        for agent_id in range(self.num_agents):
-            action, action_log_prob, rnn_state = self.actor[agent_id].get_actions(
-                self.actor_buffer[agent_id].obs[step],
-                self.actor_buffer[agent_id].rnn_states[step],
-                self.actor_buffer[agent_id].masks[step],
-                self.actor_buffer[agent_id].available_actions[step]
-                if self.actor_buffer[agent_id].available_actions is not None
-                else None,
-            )
-            action_collector.append(_t2n(action))
-            action_log_prob_collector.append(_t2n(action_log_prob))
-            rnn_state_collector.append(_t2n(rnn_state))
-        # (n_agents, n_rollout_threads, dim) -> (n_rollout_threads, n_agents, dim)
-        actions = np.array(action_collector).transpose(1, 0, 2)
-        action_log_probs = np.array(action_log_prob_collector).transpose(1, 0, 2)
-        rnn_states = np.array(rnn_state_collector).transpose(1, 0, 2, 3)
+
+
 
         # collect values, rnn_states_critic from 1 critic
         if self.state_type == "EP":
@@ -423,20 +406,39 @@ class OnPolicyBaseRunner:
             
             values = np.array(
                 np.split(_t2n(value), self.algo_args["train"]["n_rollout_threads"])
-            )
+            ) # (n_rollout_threads, n_agents, 1)
             if value_mean is not None:
                 value_mean = np.array(
                     np.split(_t2n(value_mean), self.algo_args["train"]["n_rollout_threads"])
-                )
+                ) # (n_rollout_threads, n_agents, 1)
             if value_std is not None:
                 value_std = np.array(
                     np.split(_t2n(value_std), self.algo_args["train"]["n_rollout_threads"])
-                )
+                ) # (n_rollout_threads, n_agents, 1)
             rnn_states_critic = np.array(
                 np.split(
                     _t2n(rnn_state_critic), self.algo_args["train"]["n_rollout_threads"]
                 )
             )
+        
+        
+        # TODO: consider the influence of different threads, maybe a good way is to set n_rollout_threads = 1
+        for agent_id in range(self.num_agents):
+            action, action_log_prob, rnn_state = self.actor[agent_id].get_actions(
+                self.actor_buffer[agent_id].obs[step], # ()
+                self.actor_buffer[agent_id].rnn_states[step],
+                self.actor_buffer[agent_id].masks[step],
+                self.actor_buffer[agent_id].available_actions[step]
+                if self.actor_buffer[agent_id].available_actions is not None else None,
+                value_std[:, agent_id] if value_std is not None else None,
+            )
+            action_collector.append(_t2n(action))
+            action_log_prob_collector.append(_t2n(action_log_prob))
+            rnn_state_collector.append(_t2n(rnn_state))
+        # (n_agents, n_rollout_threads, dim) -> (n_rollout_threads, n_agents, dim)
+        actions = np.array(action_collector).transpose(1, 0, 2)
+        action_log_probs = np.array(action_log_prob_collector).transpose(1, 0, 2)
+        rnn_states = np.array(rnn_state_collector).transpose(1, 0, 2, 3)
 
         return values, value_mean, value_std, actions, action_log_probs, rnn_states, rnn_states_critic
 
@@ -543,6 +545,7 @@ class OnPolicyBaseRunner:
                 actions[:, agent_id],
                 action_log_probs[:, agent_id],
                 masks[:, agent_id],
+                value_stds[:, agent_id],
                 active_masks[:, agent_id],
                 available_actions[:, agent_id]
                 if available_actions[0] is not None
@@ -635,11 +638,17 @@ class OnPolicyBaseRunner:
 
         while True:
             eval_actions_collector = []
+            values, values_mean, values_std, _ = self.critic.get_values(
+                eval_share_obs,
+                eval_rnn_states,
+                eval_masks,
+            )
             for agent_id in range(self.num_agents):
                 eval_actions, temp_rnn_state = self.actor[agent_id].act(
                     eval_obs[:, agent_id],
                     eval_rnn_states[:, agent_id],
                     eval_masks[:, agent_id],
+                    values_std[:, agent_id],
                     eval_available_actions[:, agent_id]
                     if eval_available_actions[0] is not None
                     else None,

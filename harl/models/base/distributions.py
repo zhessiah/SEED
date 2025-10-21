@@ -2,7 +2,7 @@
 import torch
 import torch.nn as nn
 from harl.utils.models_tools import init, get_init_method
-
+import torch.nn.functional as F
 
 class FixedCategorical(torch.distributions.Categorical):
     """Modify standard PyTorch Categorical."""
@@ -122,4 +122,40 @@ class DiagGaussian(nn.Module):
     def forward(self, x, available_actions=None):
         action_mean = self.fc_mean(x)
         action_std = torch.sigmoid(self.log_std / self.std_x_coef) * self.std_y_coef
+        return FixedNormal(action_mean, action_std)
+
+
+class DiagGaussian_exp(nn.Module):
+    """A linear layer followed by a Diagonal Gaussian distribution."""
+
+    def __init__(
+        self,
+        num_inputs,
+        num_outputs,
+        initialization_method="orthogonal_",
+        gain=0.01,
+        args=None,
+    ):
+        super(DiagGaussian_exp, self).__init__()
+
+        init_method = get_init_method(initialization_method)
+
+        def init_(m):
+            return init(m, init_method, lambda x: nn.init.constant_(x, 0), gain)
+
+        # if args is not None:
+        #     self.std_x_coef = args["std_x_coef"]
+        #     self.std_y_coef = args["std_y_coef"]
+        # else:
+        #     self.std_x_coef = 1.0
+        #     self.std_y_coef = 0.5
+        self.fc_mean = init_(nn.Linear(num_inputs, num_outputs))
+        self.log_std = init_(nn.Linear(num_inputs, num_outputs))
+        # 用于扩展 std 维度的线性层
+        self.std_expand = init_(nn.Linear(1, num_inputs))
+
+    def forward(self, x, std, available_actions=None):
+        action_mean = self.fc_mean(x)
+        std_expanded = self.std_expand(std)
+        action_std = torch.sigmoid(F.softplus(self.log_std(std_expanded))) * 0.5 + 1e-5
         return FixedNormal(action_mean, action_std)

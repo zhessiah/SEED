@@ -96,6 +96,7 @@ class OnPolicyHARunner(OnPolicyBaseRunner):
                 self.actor_buffer[agent_id]
                 .active_masks[:-1]
                 .reshape(-1, *self.actor_buffer[agent_id].active_masks.shape[2:]),
+                self.critic_buffer.value_stds[:-1,:,agent_id].reshape(-1, 1)
             )
 
             # update actor (train function is implemented in each algorithm)
@@ -129,6 +130,7 @@ class OnPolicyHARunner(OnPolicyBaseRunner):
                 self.actor_buffer[agent_id]
                 .active_masks[:-1]
                 .reshape(-1, *self.actor_buffer[agent_id].active_masks.shape[2:]),
+                self.critic_buffer.value_stds[:-1,:,agent_id].reshape(-1, 1),
             )
 
             # update factor for next agent

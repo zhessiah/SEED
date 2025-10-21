@@ -17,7 +17,7 @@ def init_device(args):
     """
     if torch.cuda.is_available():
         print("choose to use gpu...")
-        device = torch.device("cuda:2") # TODO: change cudas
+        device = torch.device("cuda:0") # TODO: change cudas
         if args["cuda_deterministic"]:
             torch.backends.cudnn.benchmark = False
             torch.backends.cudnn.deterministic = True

@@ -29,7 +29,7 @@ train:
   # whether to consider the case of truncation when an episode is done
   use_proper_time_limits: True
   # if set, load models from this directory; otherwise, randomly initialise the models
-  model_dir: 'examples/results/mamujoco/HalfCheetah-v2-2x3/SEED/result/seed-09222-2025-07-06-23-10-40'
+  model_dir: ~
 
 eval:
   # whether to use evaluation
@@ -40,7 +40,7 @@ eval:
   eval_episodes: 20
 render:
   # whether to use render
-  use_render: True
+  use_render: False
   # number of episodes to render
   render_episodes: 1
 model:

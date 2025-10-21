@@ -50,7 +50,7 @@ class OnPolicyBase:
         update_linear_schedule(self.actor_optimizer, episode, episodes, self.lr)
         
     def get_actions(
-        self, obs, rnn_states_actor, masks, available_actions=None, deterministic=False
+        self, obs, rnn_states_actor, masks, available_actions=None, deterministic=False, value_std = None
     ):
         """Compute actions for the given inputs.
         Args:
@@ -65,7 +65,7 @@ class OnPolicyBase:
         
         
         actions, action_log_probs, rnn_states_actor = self.actor(
-            obs, rnn_states_actor, masks, available_actions, deterministic
+            obs, rnn_states_actor, masks, available_actions, value_std, deterministic
         )
         return actions, action_log_probs, rnn_states_actor
         
@@ -77,6 +77,7 @@ class OnPolicyBase:
         masks,
         available_actions=None,
         active_masks=None,
+        value_stds = None,
     ):
         """Get action logprobs, entropy, and distributions for actor update.
         Args:
@@ -94,12 +95,12 @@ class OnPolicyBase:
             dist_entropy,
             action_distribution,
         ) = self.actor.evaluate_actions(
-            obs, rnn_states_actor, action, masks, available_actions, active_masks
+            obs, rnn_states_actor, action, masks, available_actions, active_masks, value_stds
         )
         return action_log_probs, dist_entropy, action_distribution
 
     def act(
-        self, obs, rnn_states_actor, masks, available_actions=None, deterministic=False
+        self, obs, rnn_states_actor, masks, value_std, available_actions=None, deterministic=False
     ):
         """Compute actions using the given inputs.
         Args:
@@ -111,7 +112,7 @@ class OnPolicyBase:
             deterministic: (bool) whether the action should be mode of distribution or should be sampled.
         """
         actions, _, rnn_states_actor = self.actor(
-            obs, rnn_states_actor, masks, available_actions, deterministic
+            obs, rnn_states_actor, masks, available_actions, deterministic, value_std,
         )
         return actions, rnn_states_actor
 

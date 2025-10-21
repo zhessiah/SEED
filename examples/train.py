@@ -12,7 +12,7 @@ def main():
     parser.add_argument(
         "--algo",
         type=str,
-        default="hatrpo", 
+        default="happo", 
         choices=[
             "happo",
             "hatrpo",

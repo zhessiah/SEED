@@ -428,3 +428,4 @@ render_logs/
 examples/results/
 assets/
 .vscode/
+.github/

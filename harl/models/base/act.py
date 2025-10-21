@@ -1,6 +1,6 @@
 import torch
 import torch.nn as nn
-from harl.models.base.distributions import Categorical, DiagGaussian
+from harl.models.base.distributions import Categorical, DiagGaussian_exp
 
 
 class ACTLayer(nn.Module):
@@ -28,7 +28,7 @@ class ACTLayer(nn.Module):
             )
         elif action_space.__class__.__name__ == "Box":
             action_dim = action_space.shape[0]
-            self.action_out = DiagGaussian(
+            self.action_out = DiagGaussian_exp(
                 inputs_dim, action_dim, initialization_method, gain, args
             )
         elif action_space.__class__.__name__ == "MultiDiscrete":
@@ -41,7 +41,7 @@ class ACTLayer(nn.Module):
                 )
             self.action_outs = nn.ModuleList(action_outs)
 
-    def forward(self, x, available_actions=None, deterministic=False):
+    def forward(self, x, available_actions=None, value_std = None, deterministic=False):
         
         #TODO: here needs to add parents' action space (concate x with parents'actions)
         
@@ -75,14 +75,14 @@ class ACTLayer(nn.Module):
                 dim=-1, keepdim=True
             )
         else:
-            action_distribution = self.action_out(x, available_actions)
+            action_distribution = self.action_out(x, value_std, available_actions)
             actions = (
                 action_distribution.mode() # argmax, choose the best action
                 if deterministic
                 else action_distribution.sample()
             ) # (n_rollout_threads, 1) for one agent
             action_log_probs = action_distribution.log_probs(actions)
-
+            # print(action_distribution.stddev.mean())
         return actions, action_log_probs
 
     def get_logits(self, x, available_actions=None):
@@ -105,7 +105,7 @@ class ACTLayer(nn.Module):
 
         return action_logits
 
-    def evaluate_actions(self, x, action, available_actions=None, active_masks=None):
+    def evaluate_actions(self, x, action, available_actions=None, value_stds=None, active_masks=None):
         """Compute action log probability, distribution entropy, and action distribution.
         Args:
             x: (torch.Tensor) input to network.
@@ -144,7 +144,7 @@ class ACTLayer(nn.Module):
             )
             return action_log_probs, dist_entropy, None
         else:
-            action_distribution = self.action_out(x, available_actions)
+            action_distribution = self.action_out(x, value_stds,available_actions)
             action_log_probs = action_distribution.log_probs(action)
             if active_masks is not None:
                 if self.action_type == "Discrete":

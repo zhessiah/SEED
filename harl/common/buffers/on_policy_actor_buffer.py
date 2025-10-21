@@ -73,6 +73,11 @@ class OnPolicyActorBuffer:
 
         self.factor = None
 
+        self.value_stds = np.zeros(
+            (self.episode_length + 1, self.n_rollout_threads, 1),
+            dtype=np.float32,
+        )
+
         self.step = 0
 
     def update_factor(self, factor):
@@ -86,6 +91,7 @@ class OnPolicyActorBuffer:
         actions,
         action_log_probs,
         masks,
+        value_stds,
         active_masks=None,
         available_actions=None,
     ):
@@ -95,6 +101,7 @@ class OnPolicyActorBuffer:
         self.actions[self.step] = actions.copy()
         self.action_log_probs[self.step] = action_log_probs.copy()
         self.masks[self.step + 1] = masks.copy()
+        self.value_stds[self.step + 1] = value_stds.copy()
         if active_masks is not None:
             self.active_masks[self.step + 1] = active_masks.copy()
         if available_actions is not None:
@@ -108,6 +115,7 @@ class OnPolicyActorBuffer:
         self.rnn_states[0] = self.rnn_states[-1].copy()
         self.masks[0] = self.masks[-1].copy()
         self.active_masks[0] = self.active_masks[-1].copy()
+        self.value_stds[0] = self.value_stds[-1].copy()
         if self.available_actions is not None:
             self.available_actions[0] = self.available_actions[-1].copy()
 
@@ -153,6 +161,7 @@ class OnPolicyActorBuffer:
         if self.factor is not None:
             factor = self.factor.reshape(-1, self.factor.shape[-1])
         advantages = advantages.reshape(-1, 1) 
+        value_stds = self.value_stds[:-1].reshape(-1, 1)
         # (episode_length, n_rollout_threads, 1) -> (episode_length * n_rollout_threads, 1)
         # concat all advs for random sampling
         
@@ -162,6 +171,7 @@ class OnPolicyActorBuffer:
             obs_batch = obs[indices]
             rnn_states_batch = rnn_states[indices]
             actions_batch = actions[indices]
+            value_stds_batch = value_stds[indices]
             if self.available_actions is not None:
                 available_actions_batch = available_actions[indices]
             else:
@@ -175,10 +185,10 @@ class OnPolicyActorBuffer:
                 adv_targ = advantages[indices]
 
             if self.factor is None:
-                yield obs_batch, rnn_states_batch, actions_batch, masks_batch, active_masks_batch, old_action_log_probs_batch, adv_targ, available_actions_batch
+                yield obs_batch, rnn_states_batch, actions_batch, masks_batch, active_masks_batch, old_action_log_probs_batch, adv_targ, available_actions_batch, value_stds_batch
             else:
                 factor_batch = factor[indices]
-                yield obs_batch, rnn_states_batch, actions_batch, masks_batch, active_masks_batch, old_action_log_probs_batch, adv_targ, available_actions_batch, factor_batch
+                yield obs_batch, rnn_states_batch, actions_batch, masks_batch, active_masks_batch, old_action_log_probs_batch, adv_targ, available_actions_batch, value_stds_batch, factor_batch
 
     def naive_recurrent_generator_actor(self, advantages, actor_num_mini_batch):
         """Training data generator for actor that uses RNN network.

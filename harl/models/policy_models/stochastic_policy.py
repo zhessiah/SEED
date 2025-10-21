@@ -57,7 +57,7 @@ class StochasticPolicy(nn.Module):
         self.to(device)
 
     def forward(
-        self, obs, rnn_states, masks, available_actions=None, deterministic=False
+        self, obs, rnn_states, masks, available_actions=None, deterministic=False, value_std = None
     ):
         """Compute actions from the given inputs.
         Args:
@@ -75,6 +75,7 @@ class StochasticPolicy(nn.Module):
         obs = check(obs).to(**self.tpdv) # (n_rollout_threads, obs_shape) for one agent
         rnn_states = check(rnn_states).to(**self.tpdv)
         masks = check(masks).to(**self.tpdv)
+        value_std = check(value_std).to(**self.tpdv) if value_std is not None else None
         if available_actions is not None:
             available_actions = check(available_actions).to(**self.tpdv)
             
@@ -87,12 +88,12 @@ class StochasticPolicy(nn.Module):
             actor_features, rnn_states = self.rnn(actor_features, rnn_states, masks)
 
         actions, action_log_probs = self.act(
-            actor_features, available_actions, deterministic
+            actor_features, available_actions, value_std, deterministic
         ) # actions: (n_rollout_threads, action_dim) for one agent
         return actions, action_log_probs, rnn_states
         
     def evaluate_actions(
-        self, obs, rnn_states, action, masks, available_actions=None, active_masks=None
+        self, obs, rnn_states, action, masks, available_actions=None, active_masks=None, value_stds=None
     ):
         """Compute action log probability, distribution entropy, and action distribution.
         Args:
@@ -112,11 +113,15 @@ class StochasticPolicy(nn.Module):
         rnn_states = check(rnn_states).to(**self.tpdv)
         action = check(action).to(**self.tpdv)
         masks = check(masks).to(**self.tpdv)
+        
         if available_actions is not None:
             available_actions = check(available_actions).to(**self.tpdv)
 
         if active_masks is not None:
             active_masks = check(active_masks).to(**self.tpdv)
+        
+        if value_stds is not None:
+            value_stds = check(value_stds).to(**self.tpdv)
 
         actor_features = self.base(obs)
 
@@ -127,6 +132,7 @@ class StochasticPolicy(nn.Module):
             actor_features,
             action,
             available_actions,
+            value_stds,
             active_masks=active_masks if self.use_policy_active_masks else None,
         )
 
