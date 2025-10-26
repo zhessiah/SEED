@@ -10,6 +10,8 @@ from harl.common.buffers.on_policy_critic_buffer_ep import OnPolicyCriticBufferE
 from harl.common.buffers.on_policy_critic_buffer_fp import OnPolicyCriticBufferFP
 from harl.algorithms.critics import CRITIC_REGISTRY
 import os
+import shutil
+import atexit
 
 
 from harl.algorithms.actors import ALGO_REGISTRY
@@ -42,6 +44,10 @@ class OnPolicyBaseRunner:
         self.args = args
         self.algo_args = algo_args
         self.env_args = env_args
+        
+        # 用于标记训练是否正常完成
+        self.training_completed = False
+        self.run_dir = None
 
         self.hidden_sizes = algo_args["model"]["hidden_sizes"]
         self.rnn_hidden_size = self.hidden_sizes[-1]
@@ -71,6 +77,9 @@ class OnPolicyBaseRunner:
                 logger_path=algo_args["logger"]["log_dir"],
             )                
             save_config(args, algo_args, env_args, self.run_dir)
+            
+            # 注册清理函数，在异常退出时删除训练文件
+            atexit.register(self._cleanup_on_error)
         # set the title of the process
         setproctitle.setproctitle(
             str(args["algo"]) + "-" + str(args["env"]) + "-" + str(args["exp_name"])
@@ -225,120 +234,132 @@ class OnPolicyBaseRunner:
             self.render()
             return
         print("start running")
-        self.warmup()
+        
+        try:
+            self.warmup()
 
-        episodes = (
-            int(self.algo_args["train"]["num_env_steps"])
-            // self.algo_args["train"]["episode_length"]
-            // self.algo_args["train"]["n_rollout_threads"]
-        )
+            episodes = (
+                int(self.algo_args["train"]["num_env_steps"])
+                // self.algo_args["train"]["episode_length"]
+                // self.algo_args["train"]["n_rollout_threads"]
+            )
 
-        self.logger.init(episodes)  # logger callback at the beginning of training
+            self.logger.init(episodes)  # logger callback at the beginning of training
 
-        for episode in range(1, episodes + 1):
-            
+            for episode in range(1, episodes + 1):
                 
-            
-            if self.algo_args["train"][
-                "use_linear_lr_decay"
-            ]:  # linear decay of learning rate (default: false)
-                if self.share_param:
-                    self.actor[0].lr_decay(episode, episodes)
-                else:
-                    for agent_id in range(self.num_agents):
-                        self.actor[agent_id].lr_decay(episode, episodes)
-                self.critic.lr_decay(episode, episodes)
-            self.logger.episode_init(
-                episode
-            )  # logger callback at the beginning of each episode
-
-            self.prep_rollout()  # change to eval mode to generate initial rollout of this episode
-            for step in range(self.algo_args["train"]["episode_length"]):
-                print("Now step:", step)
-                # Sample actions from actors and values from critics
-                (
-                    values, # v_t, (n_rollout_threads, n_agents, 1)
-                    value_expectation,
-                    value_stds,
-                    actions,
-                    action_log_probs,
-                    rnn_states,
-                    rnn_states_critic,
-                ) = self.collect(step)
-                # actions: (n_rollout_threads, n_agents, action_dim)
-                (
-                    obs,
-                    share_obs,
-                    rewards,
-                    dones,
-                    infos,
-                    available_actions,
-                ) = self.envs.step(actions)
-
-                # obs: (n_rollout_threads, n_agents, obs_dim) actually it is the obs from t+1
-                # share_obs: (n_rollout_threads, n_agents, share_obs_dim)
-                # rewards: (n_rollout_threads, n_agents, 1)
-                # dones: (n_rollout_threads, n_agents)
-                # infos: (n_rollout_threads)
-                # available_actions: (n_rollout_threads, ) of None or (n_rollout_threads, n_agents, action_number)
-                if self.args['reward_perturb']:
-                    scaling_factors = np.random.uniform(
-                        low = 1 - self.args['reward_eps'],
-                        high = 1 + self.args['reward_eps'],
-                        size=rewards.shape
-                    )
-                    rewards = rewards * scaling_factors
-                data = (
-                    obs,
-                    share_obs,
-                    rewards,
-                    dones,
-                    infos,
-                    available_actions,
-                    values,
-                    value_expectation,
-                    value_stds,
-                    actions,
-                    action_log_probs,
-                    rnn_states,
-                    rnn_states_critic,
-                )
-
-                self.logger.per_step(data)  # logger callback at each step
-
-                self.insert(data)  # insert data into buffer
-
-            # after an episode, compute return and update network
-            self.compute()
-            self.prep_training()  # change to train mode
-
-            actor_train_infos, critic_train_info = self.train() # update network
-
-            # log information
-            if episode % self.algo_args["train"]["log_interval"] == 0:
-                self.logger.episode_log(
-                    actor_train_infos,
-                    critic_train_info,
-                    self.actor_buffer,
-                    self.critic_buffer,
-                )
-
-            # eval
-            if episode % self.algo_args["train"]["eval_interval"] == 0:
-                if self.algo_args["eval"]["use_eval"]:
-                    # if episode >= episodes // 3 and episode <= episodes // 3 * 2 and self.args['perturb']:
-                    # if self.args['perturb']:
-                    #     for i in range(self.num_agents):
-                    #         self.actor[i].actor.perturb = True
-                    # else:
-                    #     for i in range(self.num_agents):
-                    #         self.actor[i].actor.perturb = False
-                    self.prep_rollout()
-                    self.eval()
                     
-                self.save()
+                
+                if self.algo_args["train"][
+                    "use_linear_lr_decay"
+                ]:  # linear decay of learning rate (default: false)
+                    if self.share_param:
+                        self.actor[0].lr_decay(episode, episodes)
+                    else:
+                        for agent_id in range(self.num_agents):
+                            self.actor[agent_id].lr_decay(episode, episodes)
+                    self.critic.lr_decay(episode, episodes)
+                self.logger.episode_init(
+                    episode
+                )  # logger callback at the beginning of each episode
 
-            self.after_update()
+                self.prep_rollout()  # change to eval mode to generate initial rollout of this episode
+                for step in range(self.algo_args["train"]["episode_length"]):
+                    # print("Now step:", step)
+                    # Sample actions from actors and values from critics
+                    (
+                        values, # v_t, (n_rollout_threads, n_agents, 1)
+                        value_expectation,
+                        value_stds,
+                        actions,
+                        action_log_probs,
+                        rnn_states,
+                        rnn_states_critic,
+                    ) = self.collect(step)
+                    # actions: (n_rollout_threads, n_agents, action_dim)
+                    (
+                        obs,
+                        share_obs,
+                        rewards,
+                        dones,
+                        infos,
+                        available_actions,
+                    ) = self.envs.step(actions)
+
+                    # obs: (n_rollout_threads, n_agents, obs_dim) actually it is the obs from t+1
+                    # share_obs: (n_rollout_threads, n_agents, share_obs_dim)
+                    # rewards: (n_rollout_threads, n_agents, 1)
+                    # dones: (n_rollout_threads, n_agents)
+                    # infos: (n_rollout_threads)
+                    # available_actions: (n_rollout_threads, ) of None or (n_rollout_threads, n_agents, action_number)
+                    if self.args['reward_perturb']:
+                        scaling_factors = np.random.uniform(
+                            low = 1 - self.args['reward_eps'],
+                            high = 1 + self.args['reward_eps'],
+                            size=rewards.shape
+                        )
+                        rewards = rewards * scaling_factors
+                    data = (
+                        obs,
+                        share_obs,
+                        rewards,
+                        dones,
+                        infos,
+                        available_actions,
+                        values,
+                        value_expectation,
+                        value_stds,
+                        actions,
+                        action_log_probs,
+                        rnn_states,
+                        rnn_states_critic,
+                    )
+
+                    self.logger.per_step(data)  # logger callback at each step
+
+                    self.insert(data)  # insert data into buffer
+
+                # after an episode, compute return and update network
+                self.compute()
+                self.prep_training()  # change to train mode
+
+                actor_train_infos, critic_train_info = self.train() # update network
+
+                # log information
+                if episode % self.algo_args["train"]["log_interval"] == 0:
+                    self.logger.episode_log(
+                        actor_train_infos,
+                        critic_train_info,
+                        self.actor_buffer,
+                        self.critic_buffer,
+                    )
+
+                # eval
+                if episode % self.algo_args["train"]["eval_interval"] == 0:
+                    if self.algo_args["eval"]["use_eval"]:
+                        # if episode >= episodes // 3 and episode <= episodes // 3 * 2 and self.args['perturb']:
+                        # if self.args['perturb']:
+                        #     for i in range(self.num_agents):
+                        #         self.actor[i].actor.perturb = True
+                        # else:
+                        #     for i in range(self.num_agents):
+                        #         self.actor[i].actor.perturb = False
+                        self.prep_rollout()
+                        self.eval()
+                        
+                    self.save()
+
+                self.after_update()
+            
+            # 训练正常完成，标记为True
+            self.training_completed = True
+            print("Training completed successfully!")
+            
+        except Exception as e:
+            print(f"Training terminated with error: {e}")
+            print("Cleaning up training files...")
+            self._cleanup_training_files()
+            raise  # 重新抛出异常以便调试
 
     def warmup(self):
         """Warm up the replay buffer."""
@@ -643,7 +664,7 @@ class OnPolicyBaseRunner:
                     eval_available_actions[:, agent_id]
                     if eval_available_actions[0] is not None
                     else None,
-                    deterministic=True,
+                    deterministic=False,
                 )
                 eval_rnn_states[:, agent_id] = _t2n(temp_rnn_state)
                 eval_actions_collector.append(_t2n(eval_actions))
@@ -743,7 +764,7 @@ class OnPolicyBaseRunner:
                             eval_available_actions[:, agent_id]
                             if eval_available_actions is not None
                             else None,
-                            deterministic=True,
+                            deterministic=False,
                         )
                         eval_rnn_states[:, agent_id] = _t2n(temp_rnn_state)
                         eval_actions_collector.append(_t2n(eval_actions))
@@ -806,7 +827,7 @@ class OnPolicyBaseRunner:
                             eval_available_actions[:, agent_id]
                             if eval_available_actions[0] is not None
                             else None,
-                            deterministic=True,
+                            deterministic=False,
                         )
                         eval_rnn_states[:, agent_id] = _t2n(temp_rnn_state)
                         eval_actions_collector.append(_t2n(eval_actions))
@@ -902,6 +923,21 @@ class OnPolicyBaseRunner:
             self.writter.export_scalars_to_json(str(self.log_dir + "/summary.json"))
             self.writter.close()
             self.logger.close()
+    
+    def _cleanup_training_files(self):
+        """删除当前训练保存的所有文件"""
+        if self.run_dir and os.path.exists(self.run_dir):
+            try:
+                shutil.rmtree(self.run_dir)
+                print(f"Deleted training directory: {self.run_dir}")
+            except Exception as e:
+                print(f"Failed to delete training directory: {e}")
+    
+    def _cleanup_on_error(self):
+        """在程序异常退出时自动清理"""
+        if not self.training_completed and self.run_dir:
+            print("Detected abnormal termination. Cleaning up training files...")
+            self._cleanup_training_files()
             
             
     def _get_agent_sequence(self,
